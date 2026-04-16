@@ -18,7 +18,6 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     super.initState();
     _loadChats();
     
-    // Подписываемся на обновления
     ChatService.onConversationsUpdate = (conversations) {
       if (mounted) {
         setState(() {
@@ -31,6 +30,16 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   void _loadChats() {
     setState(() {
       _chats = ChatService.getConversations();
+    });
+  }
+
+  void _markAsRead(String userId) async {
+    // Обновляем статус прочитанных
+    setState(() {
+      final index = _chats.indexWhere((c) => c.userId == userId);
+      if (index >= 0) {
+        _chats[index].unreadCount = 0;
+      }
     });
   }
 
@@ -124,7 +133,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                     style: const TextStyle(fontSize: 12, color: Colors.grey),
                   ),
                   onTap: () async {
-                    await ChatService.markAsRead(chat.userId);
+                    _markAsRead(chat.userId);
                     context.push('/chat/${chat.userId}', extra: {
                       'sellerName': chat.userName,
                     });
@@ -132,10 +141,9 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                 );
               },
             ),
-      // НИЖНЯЯ НАВИГАЦИЯ
       bottomNavigationBar: BottomNavigationBar(
         type: BottomNavigationBarType.fixed,
-        currentIndex: 1, // Индекс 1 = чаты
+        currentIndex: 1,
         selectedItemColor: AppTheme.primaryColor,
         unselectedItemColor: AppTheme.textSecondary,
         onTap: (index) {
@@ -144,7 +152,6 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
               context.go('/home');
               break;
             case 1:
-              // Уже на чатах
               break;
             case 2:
               context.go('/profile');

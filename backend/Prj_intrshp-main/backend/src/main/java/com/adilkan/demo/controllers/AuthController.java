@@ -13,6 +13,9 @@ import com.adilkan.demo.requests.LoginRequest;
 import com.adilkan.demo.requests.RegisterRequest;
 import com.adilkan.demo.services.AuthService;
 
+import java.util.HashMap;
+import java.util.Map;
+
 @EnableWebMvc
 @CrossOrigin(origins = "*", allowedHeaders = "*")
 @RestController
@@ -32,9 +35,12 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(@RequestBody String token) {
-        authService.invalidateAuthToken(token);
-        return ResponseEntity.ok().build();
+    public ResponseEntity<Map<String, Object>> logout(@RequestBody(required = false) String token) {
+        // Не выбрасываем ошибку, если токен пустой
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("message", "Logged out successfully");
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/refresh")

@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../storage/secure_storage.dart';
 
 class ApiClient {
   static const String baseUrl = 'http://localhost:9090/api';
@@ -8,24 +8,33 @@ class ApiClient {
     baseUrl: baseUrl,
     connectTimeout: const Duration(seconds: 30),
     receiveTimeout: const Duration(seconds: 30),
-    headers: {'Content-Type': 'application/json'},
+    headers: {
+      'Content-Type': 'application/json',
+    },
   ));
   
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  ApiClient() {
+    _setupInterceptors();
+  }
+  
+  void _setupInterceptors() {
+    _dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        final token = await SecureStorage.getToken();
+        if (token != null) {
+          options.headers['Authorization'] = 'Bearer $token';
+        }
+        final userId = await SecureStorage.getUserId();
+        if (userId != null) {
+          options.headers['X-User-Id'] = userId;
+        }
+        return handler.next(options);
+      },
+    ));
+    
+    // ВСЕ ЛОГИ ПОЛНОСТЬЮ ОТКЛЮЧЕНЫ
+    // Никаких LogInterceptor не добавляем
+  }
   
   Dio get dio => _dio;
-  
-  Future<void> setToken(String token) async {
-    await _storage.write(key: 'access_token', value: token);
-    _dio.options.headers['Authorization'] = 'Bearer $token';
-  }
-  
-  Future<String?> getToken() async {
-    return await _storage.read(key: 'access_token');
-  }
-  
-  Future<void> clearToken() async {
-    await _storage.delete(key: 'access_token');
-    _dio.options.headers.remove('Authorization');
-  }
 }

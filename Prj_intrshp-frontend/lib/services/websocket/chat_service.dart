@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:dio/dio.dart';
+import '../api/api_client.dart';
 
 class ChatMessage {
   final String id;
@@ -32,15 +34,15 @@ class ChatMessage {
     };
   }
 
-  factory ChatMessage.fromJson(Map<String, dynamic> json) {
+  factory ChatMessage.fromJson(Map<String, dynamic> json, String currentUserId) {
     return ChatMessage(
-      id: json['id'],
+      id: json['id'].toString(),
       text: json['text'],
-      senderId: json['senderId'],
-      senderName: json['senderName'],
-      receiverId: json['receiverId'],
-      timestamp: DateTime.parse(json['timestamp']),
-      isMe: json['isMe'],
+      senderId: json['senderId'].toString(),
+      senderName: json['senderName'] ?? '',
+      receiverId: json['receiverId'].toString(),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(json['timestamp']),
+      isMe: json['senderId'].toString() == currentUserId,
     );
   }
 }
@@ -59,30 +61,10 @@ class ChatConversation {
     required this.lastMessageTime,
     this.unreadCount = 0,
   });
-
-  Map<String, dynamic> toJson() {
-    return {
-      'userId': userId,
-      'userName': userName,
-      'lastMessage': lastMessage,
-      'lastMessageTime': lastMessageTime.toIso8601String(),
-      'unreadCount': unreadCount,
-    };
-  }
-
-  factory ChatConversation.fromJson(Map<String, dynamic> json) {
-    return ChatConversation(
-      userId: json['userId'],
-      userName: json['userName'],
-      lastMessage: json['lastMessage'],
-      lastMessageTime: DateTime.parse(json['lastMessageTime']),
-      unreadCount: json['unreadCount'],
-    );
-  }
 }
 
 class ChatService {
-  static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  static final ApiClient _apiClient = ApiClient();
   static final List<ChatConversation> _conversations = [];
   static final Map<String, List<ChatMessage>> _messages = {};
   
@@ -92,26 +74,112 @@ class ChatService {
   static Function(ChatMessage)? onNewMessage;
   static Function(List<ChatConversation>)? onConversationsUpdate;
 
-  // Пользователи из ваших данных
-  static final List<Map<String, dynamic>> users = [
-    {'id': '1', 'name': 'John Doe', 'username': 'johndoe', 'role': 'Customer'},
-    {'id': '2', 'name': 'Jane Smith', 'username': 'janesmith', 'role': 'Vendor'},
-    {'id': '3', 'name': 'Robert Brown', 'username': 'robertbrown', 'role': 'Admin'},
+  static final List<Map<String, String>> allUsers = [
+    {'id': '1', 'name': 'John Doe', 'username': 'johndoe'},
+    {'id': '2', 'name': 'Jane Smith', 'username': 'janesmith'},
+    {'id': '3', 'name': 'Robert Brown', 'username': 'robertbrown'},
   ];
 
   static Future<void> init(String userId, String userName) async {
     currentUserId = userId;
     currentUserName = userName;
-    await _loadData();
-    _addUsersAsChats();
+    
+    await _loadConversations();
+    await _loadAllMessages();
+    _addAllUsersAsChats();
     _notifyUpdate();
+    
+    // Запускаем периодическую проверку новых сообщений
+    _startPolling();
+    
     print('✅ Chat initialized for: $userName (id: $userId)');
   }
 
-  static void _addUsersAsChats() {
+  static void _startPolling() {
+    // Проверяем новые сообщения каждые 2 секунды
+    Future.delayed(const Duration(seconds: 2), () {
+      _loadAllMessages();
+      if (currentUserId != null) {
+        _startPolling();
+      }
+    });
+  }
+
+  static Future<void> _loadConversations() async {
+    // Загружаем чаты из локального хранилища
+    final storage = FlutterSecureStorage();
+    final chatsJson = await storage.read(key: 'chats_$currentUserId');
+    if (chatsJson != null) {
+      final List<dynamic> list = jsonDecode(chatsJson);
+      _conversations.clear();
+      _conversations.addAll(list.map((c) => ChatConversation(
+        userId: c['userId'],
+        userName: c['userName'],
+        lastMessage: c['lastMessage'],
+        lastMessageTime: DateTime.parse(c['lastMessageTime']),
+        unreadCount: c['unreadCount'],
+      )));
+    }
+  }
+
+  static Future<void> _saveConversations() async {
+    final storage = FlutterSecureStorage();
+    final chatsToSave = _conversations.map((c) => {
+      'userId': c.userId,
+      'userName': c.userName,
+      'lastMessage': c.lastMessage,
+      'lastMessageTime': c.lastMessageTime.toIso8601String(),
+      'unreadCount': c.unreadCount,
+    }).toList();
+    await storage.write(key: 'chats_$currentUserId', value: jsonEncode(chatsToSave));
+  }
+
+  static Future<void> _loadAllMessages() async {
+    if (currentUserId == null) return;
+    
+    try {
+      // Загружаем сообщения для каждого собеседника
+      for (var user in allUsers) {
+        if (user['id'] != currentUserId) {
+          await _loadMessagesWithUser(user['id']!);
+        }
+      }
+    } catch (e) {
+      print('Error loading messages: $e');
+    }
+  }
+
+  static Future<void> _loadMessagesWithUser(String otherUserId) async {
+    try {
+      final response = await _apiClient.dio.get('/messages/$otherUserId',
+        options: Options(headers: {'X-User-Id': currentUserId})
+      );
+      
+      final List<dynamic> data = response.data;
+      final List<ChatMessage> msgs = data.map((m) => ChatMessage.fromJson(m, currentUserId!)).toList();
+      
+      _messages[otherUserId] = msgs;
+      
+      // Обновляем последнее сообщение в чате
+      if (msgs.isNotEmpty) {
+        final lastMsg = msgs.last;
+        final chatIndex = _conversations.indexWhere((c) => c.userId == otherUserId);
+        if (chatIndex >= 0) {
+          _conversations[chatIndex].lastMessage = lastMsg.text;
+          _conversations[chatIndex].lastMessageTime = lastMsg.timestamp;
+        }
+      }
+      
+      _notifyUpdate();
+    } catch (e) {
+      print('Error loading messages with $otherUserId: $e');
+    }
+  }
+
+  static void _addAllUsersAsChats() {
     final existingIds = _conversations.map((c) => c.userId).toList();
     
-    for (var user in users) {
+    for (var user in allUsers) {
       if (user['id'] != currentUserId && !existingIds.contains(user['id'])) {
         _conversations.add(ChatConversation(
           userId: user['id']!,
@@ -122,36 +190,7 @@ class ChatService {
         ));
       }
     }
-  }
-
-  static Future<void> _loadData() async {
-    final chatsJson = await _storage.read(key: 'chats_$currentUserId');
-    if (chatsJson != null) {
-      final List<dynamic> list = jsonDecode(chatsJson);
-      _conversations.clear();
-      _conversations.addAll(list.map((c) => ChatConversation.fromJson(c)));
-    }
-
-    final messagesJson = await _storage.read(key: 'messages_$currentUserId');
-    if (messagesJson != null) {
-      final Map<String, dynamic> map = jsonDecode(messagesJson);
-      _messages.clear();
-      map.forEach((key, value) {
-        final List<dynamic> msgList = value;
-        _messages[key] = msgList.map((m) => ChatMessage.fromJson(m)).toList();
-      });
-    }
-  }
-
-  static Future<void> _saveData() async {
-    final chatsToSave = _conversations.map((c) => c.toJson()).toList();
-    await _storage.write(key: 'chats_$currentUserId', value: jsonEncode(chatsToSave));
-
-    final Map<String, dynamic> messagesToSave = {};
-    _messages.forEach((key, value) {
-      messagesToSave[key] = value.map((m) => m.toJson()).toList();
-    });
-    await _storage.write(key: 'messages_$currentUserId', value: jsonEncode(messagesToSave));
+    _saveConversations();
   }
 
   static void _notifyUpdate() {
@@ -169,81 +208,51 @@ class ChatService {
   static Future<void> sendMessage(String receiverId, String receiverName, String text) async {
     if (currentUserId == null) return;
 
-    final message = ChatMessage(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      text: text,
-      senderId: currentUserId!,
-      senderName: currentUserName!,
-      receiverId: receiverId,
-      timestamp: DateTime.now(),
-      isMe: true,
-    );
+    try {
+      // Отправляем через API
+      final response = await _apiClient.dio.post('/messages/send',
+        data: {
+          'receiverId': receiverId,
+          'text': text,
+          'senderName': currentUserName,
+        },
+        options: Options(headers: {'X-User-Id': currentUserId})
+      );
+      
+      final message = ChatMessage.fromJson(response.data, currentUserId!);
+      
+      if (!_messages.containsKey(receiverId)) {
+        _messages[receiverId] = [];
+      }
+      _messages[receiverId]!.add(message);
 
-    if (!_messages.containsKey(receiverId)) {
-      _messages[receiverId] = [];
+      final chatIndex = _conversations.indexWhere((c) => c.userId == receiverId);
+      if (chatIndex >= 0) {
+        _conversations[chatIndex].lastMessage = text;
+        _conversations[chatIndex].lastMessageTime = DateTime.now();
+      }
+
+      await _saveConversations();
+      _notifyUpdate();
+      onNewMessage?.call(message);
+      
+      print('📤 Sent to $receiverName: $text');
+    } catch (e) {
+      print('Error sending message: $e');
     }
-    _messages[receiverId]!.add(message);
-
-    final chatIndex = _conversations.indexWhere((c) => c.userId == receiverId);
-    if (chatIndex >= 0) {
-      _conversations[chatIndex].lastMessage = text;
-      _conversations[chatIndex].lastMessageTime = DateTime.now();
-    }
-
-    await _saveData();
-    _notifyUpdate();
-    onNewMessage?.call(message);
-  }
-
-  static Future<void> receiveMessage(String senderId, String senderName, String text) async {
-    if (currentUserId == null) return;
-
-    final message = ChatMessage(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      text: text,
-      senderId: senderId,
-      senderName: senderName,
-      receiverId: currentUserId!,
-      timestamp: DateTime.now(),
-      isMe: false,
-    );
-
-    if (!_messages.containsKey(senderId)) {
-      _messages[senderId] = [];
-    }
-    _messages[senderId]!.add(message);
-
-    final chatIndex = _conversations.indexWhere((c) => c.userId == senderId);
-    if (chatIndex >= 0) {
-      _conversations[chatIndex].lastMessage = text;
-      _conversations[chatIndex].lastMessageTime = DateTime.now();
-      _conversations[chatIndex].unreadCount++;
-    } else {
-      _conversations.add(ChatConversation(
-        userId: senderId,
-        userName: senderName,
-        lastMessage: text,
-        lastMessageTime: DateTime.now(),
-        unreadCount: 1,
-      ));
-    }
-
-    await _saveData();
-    _notifyUpdate();
-    onNewMessage?.call(message);
   }
 
   static Future<void> markAsRead(String userId) async {
     final chatIndex = _conversations.indexWhere((c) => c.userId == userId);
     if (chatIndex >= 0) {
       _conversations[chatIndex].unreadCount = 0;
-      await _saveData();
+      await _saveConversations();
       _notifyUpdate();
     }
   }
 
   static String getUserNameById(String userId) {
-    final user = users.firstWhere(
+    final user = allUsers.firstWhere(
       (u) => u['id'] == userId,
       orElse: () => {'name': 'Пользователь'},
     );
