@@ -1,12 +1,12 @@
 # Loop App - Full-stack приложение
 
-**Студент:** [Ваше имя]
+**Студент:** Толалиев Элдар COMSE-23
 
 ---
 
 ## Описание проекта
 
-Loop App — это полнофункциональное веб-приложение для размещения объявлений и обмена сообщениями между пользователями. Проект состоит из фронтенда на Flutter и бэкенда на Spring Boot с базой данных PostgreSQL.
+Loop App — это полнофункциональное веб-приложение и приложение для телефона для размещения объявлений и обмена сообщениями между пользователями. Проект состоит из фронтенда на Flutter и бэкенда на Spring Boot с базой данных PostgreSQL.
 
 ---
 
@@ -37,25 +37,6 @@ Loop App — это полнофункциональное веб-приложе
 | **Authentication** | JWT |
 | **Real-time** | WebSocket + Polling |
 
----
-
-## ООП принципы в проекте
-
-### 1. Инкапсуляция
-
-Все классы в проекте используют private поля с публичными getters/setters:
-
-```java
-@Entity
-public class User {
-    @Id
-    private Long id;           // private поле
-    private String username;
-    private String email;
-    
-    // Публичные методы доступа
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-    public String getUsername() { return username; }
-    public void setUsername(String username) { this.username = username; }
-}
+Запуск ОТКРЫВАЕМ ДВА ТЕРМИНАЛА БЕК С Pom.xml и ФРОНТ С pubsbec.yaml
+        БЕК=mvn spring-boot:run
+        ФРОНТ=flutter run -d chrome
